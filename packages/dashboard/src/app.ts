@@ -8,7 +8,7 @@ const scope = document.querySelector<HTMLElement>('#scope')!;
 let token = '', projectId = '', workspaceId = '', generation = 0;
 let projects: Project[] = [], workspaces: Workspace[] = [];
 let nextProjects: number | null = null;
-const pages = ['Overview', 'Projects', 'Workspaces', 'Handoffs', 'Memories', 'Sources', 'Context Audit', 'Diagnostics'];
+const navigation = [['Project', ['Overview', 'Projects', 'Workspaces']], ['Continuity', ['Handoffs', 'Memories', 'Context Audit']], ['System', ['Sources', 'Diagnostics']]] as const;
 const slug = (name: string) => name.toLowerCase().replace(' ', '-');
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (className) node.className = className; return node;
@@ -19,8 +19,19 @@ function button(text: string, run: () => void | Promise<void>, className?: strin
 }
 function showError(error: unknown) { const box = el('div', undefined, 'error'); box.role = 'alert'; box.append(el('p', error instanceof Error ? error.message : 'Request failed.'), link('Run diagnostics', '#/diagnostics')); main.prepend(box); }
 function text(value: unknown): string { return value === undefined || value === null ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value); }
-function date(value: unknown) { return typeof value === 'string' ? new Date(value).toLocaleString() : 'Not recorded'; }
+function date(value: unknown): HTMLElement {
+  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) return el('span', 'Not recorded', 'muted');
+  const time = new Date(value), minutes = Math.max(0, Math.floor((Date.now() - time.getTime()) / 60000));
+  const label = minutes < 1 ? 'Just now' : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.floor(minutes / 60)} h ago` : time.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const node = el('time', label); node.dateTime = value; node.title = time.toLocaleString(); return node;
+}
 function bytes(value: unknown) { return typeof value === 'number' ? `${value.toLocaleString()} B` : '—'; }
+function state(value: unknown) {
+  const raw = text(value), labels: Record<string, string> = { proposed: 'Pending', needs_attention: 'Needs attention', done: 'Completed', in_progress: 'In progress' };
+  const node = el('span', labels[raw] ?? raw.replaceAll('_', ' '), 'state');
+  node.dataset.tone = ['accepted', 'done', 'fresh', 'healthy', 'ok'].includes(raw) ? 'positive' : ['proposed', 'needs_attention', 'blocked', 'stale', 'degraded'].includes(raw) ? 'attention' : 'neutral'; return node;
+}
+function identity(value: string) { const node = el('code', value.length > 24 ? `${value.slice(0, 16)}…` : value); node.title = value; return node; }
 function route() { return location.hash.slice(2).split('?')[0]!.split('/'); }
 function go(page: string) { location.hash = `/${page}`; }
 function scopedQuery(values: Record<string, string> = {}) { return new URLSearchParams({ project: projectId, workspace: workspaceId, ...values }).toString(); }
@@ -28,11 +39,12 @@ async function api<T>(path: string, values?: Record<string, string>, body?: unkn
   const response = await fetch(`/dashboard-api/${path}${values ? `?${scopedQuery(values)}` : ''}`, { headers: { 'X-Continuity-Token': token, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}) });
   const data = await response.json() as T & { error?: string }; if (!response.ok) throw new Error(data.error ?? `Request failed (${response.status}).`); return data;
 }
-function heading(title: string, subtitle: string) { main.append(el('div', projectId ? projects.find(p => p.project_id === projectId)?.name ?? 'Local installation' : 'Local installation', 'eyebrow'), el('h1', title), el('p', subtitle, 'subtitle')); }
+function heading(title: string, subtitle: string) { const header = el('header', undefined, 'page-header'); header.append(el('h1', title), el('p', subtitle, 'subtitle')); main.append(header); }
 function empty(title: string, description: string) { const block = el('div', undefined, 'empty'); block.append(el('strong', title), el('p', description, 'muted')); main.append(block); }
-function fields(values: [string, unknown][]) { const dl = el('dl', undefined, 'details'); for (const [key, value] of values) dl.append(el('dt', key), el('dd', text(value))); return dl; }
+function fields(values: [string, unknown][]) { const dl = el('dl', undefined, 'details'); for (const [key, value] of values) { const dd = el('dd'); dd.append(value instanceof Node ? value : text(value)); dl.append(el('dt', key), dd); } return dl; }
+function summary(values: [string, unknown][]) { const dl = fields(values); dl.classList.add('summary'); return dl; }
 function table(headers: string[], rows: (string | Node)[][]) {
-  const wrap = el('div', undefined, 'table-wrap'), t = el('table'), head = el('thead'), tr = el('tr'); headers.forEach(h => tr.append(el('th', h))); head.append(tr); t.append(head);
+  const wrap = el('div', undefined, 'table-wrap'), t = el('table'), head = el('thead'), tr = el('tr'); headers.forEach(h => { const th = el('th', h); th.scope = 'col'; tr.append(th); }); head.append(tr); t.append(head);
   const body = el('tbody'); for (const values of rows) { const row = el('tr'); for (const value of values) { const td = el('td'); td.append(value); row.append(td); } body.append(row); } t.append(body); wrap.append(t); return wrap;
 }
 function section(title: string, values: string[]) {
@@ -60,27 +72,34 @@ async function selectors(after = 0) {
   for (const item of workspaces) { const option = el('option', item.root.split(/[\\/]/).at(-1) ?? item.workspace_id); option.value = item.workspace_id; w.append(option); } w.value = workspaceId;
   p.onchange = () => { projectId = p.value; workspaceId = ''; generation++; void selectors().then(() => { go('overview'); return render(); }).catch(showError); };
   w.onchange = () => { workspaceId = w.value; generation++; go('workspaces'); void render(); };
-  scope.append(pLabel, p, wLabel, w);
+  const projectControl = el('div', undefined, 'scope-control'), workspaceControl = el('div', undefined, 'scope-control');
+  p.title = projects.find(item => item.project_id === projectId)?.root ?? 'No registered project';
+  p.disabled = !projects.length; w.disabled = !projectId;
+  projectControl.append(pLabel, p); workspaceControl.append(wLabel, w); scope.append(projectControl, workspaceControl);
   if (loaded.next !== null) scope.append(button('More workspaces', () => selectors(loaded.next!)));
   for (const a of nav.querySelectorAll('a')) a.href = `${a.hash.split('?')[0]}?${new URLSearchParams({ project: projectId, workspace: workspaceId })}`;
 }
 async function overview(stamp: number) {
-  heading('Project continuity, at a glance.', 'Your local projects, the state agents left behind, and knowledge waiting for review.');
+  heading('Overview', 'Work handed over. Knowledge kept. Your project, between sessions.');
   if (!projectId) { empty('No projects registered.', 'Run continuity init inside a project, then continuity sync. Reload this page to see the registration.'); main.append(el('pre', 'continuity init\ncontinuity sync')); return; }
   const [handoffs, counts, status, health] = await Promise.all([api<Page>('records', { kind: 'handoffs', limit: '5' }), api<{ pending: number; sources: number; memories: number; handoffs: number }>('stats', {}), api<Record<string, unknown>>('status', {}), api<{ integrity: string; fts5: boolean; problems: string[] }>('diagnostics')]);
   if (stamp !== generation) return;
-  main.append(el('span', health.integrity === 'ok' && health.fts5 && !health.problems.length ? 'Healthy · local storage and registrations' : 'Degraded · inspect Diagnostics', 'pill'));
-  const stats = el('div', undefined, 'stats');
+  const healthy = health.integrity === 'ok' && health.fts5 && !health.problems.length;
+  const projectSummary = el('section', undefined, 'project-summary'), projectTitle = el('div'); projectTitle.append(el('h2', projects.find(p => p.project_id === projectId)?.name), el('p', workspaceId ? workspaces.find(w => w.workspace_id === workspaceId)?.root.split(/[\\/]/).at(-1) : 'Primary workspace', 'muted'));
+  projectSummary.append(projectTitle, state(healthy ? 'healthy' : 'degraded')); main.append(projectSummary);
   const pending = counts.pending;
-  for (const [label, value] of [['Indexed sources', counts.sources], ['Project memories', counts.memories], ['Pending review', pending], ['Workspace handoffs', counts.handoffs]]) { const stat = el('div', undefined, 'stat'); stat.append(el('strong', String(value)), el('span', String(label))); stats.append(stat); }
-  main.append(stats);
+  main.append(summary([['Last sync', date((status.sync as { at?: string } | undefined)?.at)], ['Indexed sources', counts.sources], ['Project memories', counts.memories], ['Workspace handoffs', counts.handoffs]]));
+  const attention = el('section', undefined, 'attention'); attention.append(el('h2', 'Needs attention'));
+  if (pending) attention.append(link(`${pending} ${pending === 1 ? 'memory awaits' : 'memories await'} review`, '#/memories'));
+  if (!healthy) attention.append(link('Local health needs attention. Inspect diagnostics.', '#/diagnostics'));
+  if (!pending && healthy) attention.append(el('p', 'No pending reviews or reported health issues.', 'muted')); main.append(attention);
   const split = el('div', undefined, 'split'), left = el('section'), right = el('section'); left.append(el('h2', 'Recent handoffs'), timeline(handoffs.items));
-  right.append(el('h2', 'Local state'), fields([['Source snapshot', 'Read-only · sync on demand'], ['Last sync', date((status.sync as { at?: string } | undefined)?.at)], ['Memory review', pending ? `${pending} pending` : 'No pending entries']]), link('Inspect diagnostics →', '#/diagnostics'), el('p', 'Search is optional. Native coding tools remain available to your agents.', 'muted'));
+  right.append(el('h2', 'Project state'), fields([['Memory review', pending ? `${pending} pending` : 'Nothing awaiting review'], ['Source snapshot', 'Indexed · freshness checked on read'], ['Sync', 'On demand']]), link('Inspect diagnostics', '#/diagnostics'), el('p', 'Native coding tools remain available to your agents.', 'muted'));
   split.append(left, right); main.append(split);
 }
 function timeline(rows: Row[]) {
   const list = el('ol', undefined, 'timeline');
-  for (const row of rows) { const h = row.record as unknown as Handoff, li = el('li'); li.append(el('div', `${h.from.agent} · ${date(h.provenance.captured_at)}`, 'agent'), pageLink('handoffs', h.id, h.task.goal), el('p', `${h.task.status.replaceAll('_', ' ')} · ${h.recommended_next_action || 'No next action recorded.'}`)); list.append(li); }
+  for (const row of rows) { const h = row.record as unknown as Handoff, li = el('li'), meta = el('div', undefined, 'handoff-meta'); meta.append(el('span', h.from.agent, 'agent'), state(h.task.status), date(h.provenance.captured_at)); li.append(meta, pageLink('handoffs', h.id, h.task.goal), el('p', h.recommended_next_action || 'No next action recorded.')); list.append(li); }
   if (!rows.length) list.append(el('p', 'No handoffs yet. Structured work state appears here when an agent leaves a handoff.', 'muted')); return list;
 }
 async function list(kind: string, stamp: number, after = 0, filter = 'all') {

@@ -65,11 +65,21 @@ agent candidate waits for a human approval inbox.
 ## Context and trust
 
 Current rules and source passages retain their existing order. Relevant memory
-follows: human-reviewed, fresh source-backed, then agent-learned. Agent lessons
+follows: human-reviewed, fresh source-backed, then agent-learned (within each, the
+memory covering more task terms first). Agent lessons
 require meaningful task-token overlap and are explicitly described as observations,
 not source truth or project policy. Memory records categorized as `rule` are delivered
 as memories; only actual source rules occupy the project-rule context kind. The stored
 category remains intact. No source retrieval/ranking policy is changed.
+
+The byte budget is spent in three steps ([ADR 013](adr/013-context-memory-share.md)):
+current rules first; then memories that strongly match the task (they cover at least
+half of its meaningful terms) up to a quarter of the budget; then everything else in
+the order above. A crowd of lower-ranked source passages therefore cannot silently
+starve a relevant lesson, and an unrelated or weakly related memory displaces nothing.
+Unused share returns to sources. Selection only decides what fits: presentation
+order, rule precedence and trust labels are unchanged, and a memory never takes
+budget from a current rule.
 
 Only `persist` and `accepted` are eligible. Quarantined, rejected, forgotten and
 superseded rows are excluded. A source-bound memory must still match the current

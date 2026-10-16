@@ -6,7 +6,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { openContinuity } from '../packages/sdk/src/index.js';
 import { renderBootstrap } from '../packages/core/src/index.js';
-import { PROMPT_INTERVAL_MS, SAVE_INSTRUCTION, applySave, claudeHookTarget, codexHookTarget, hookIntegrationStatus, installHookIntegration, parseSaveReply, removeHookIntegration, saveReport, stopDecision } from '../packages/adapter-hooks/src/index.js';
+import { PROMPT_INTERVAL_MS, SAVE_INSTRUCTION, applySave, claudeHookTarget, codexHookTarget, hookIntegrationStatus, installHookIntegration, parseSaveReply, removeHookIntegration, saveInstruction, saveReport, stopDecision } from '../packages/adapter-hooks/src/index.js';
 
 // Every hook call is a real CLI process; Windows CI runners need more than vitest's 5 s default.
 vi.setConfig({ testTimeout: 60_000 });
@@ -67,6 +67,12 @@ test('the save instruction is short and states the contract; only the tagged ans
   expect(parseSaveReply('<continuity-save>{not json</continuity-save>')).toBeUndefined();
   expect(parseSaveReply('<continuity-save>{"memories":[{"key":"old"}]}</continuity-save> then <continuity-save>{"memories":[]}</continuity-save>')).toEqual({ memories: [], handoff: null });
   expect(parseSaveReply('<continuity-save>\n```json\n{"memories":[],"handoff":null}\n```\n</continuity-save>')).toEqual({ memories: [], handoff: null });
+});
+
+test('the autosave request presents the offered review finding before clipping its goal', () => {
+  const finding = '::code-comment{title="Reconnect retry" body="Release the stale lease before replacing the reconnect session." file="src/reconnect.ts" start=42 end=45 priority=1 confidence=0.98}';
+  const instruction = saveInstruction(finding);
+  expect(instruction).toContain(SAVE_INSTRUCTION); expect(instruction).toContain('[P1] Reconnect retry'); expect(instruction).toContain('reconnect.ts:42'); expect(instruction).toContain('Release the stale lease'); expect(instruction).not.toContain('::code-comment');
 });
 
 test('completed task: one attributed lesson, no handoff, silent success, exit 0 throughout', () => {

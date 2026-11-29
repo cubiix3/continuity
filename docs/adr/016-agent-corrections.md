@@ -25,7 +25,9 @@ claims. Reproduced on post-#25 main (2ca899f):
   `Correction` holding the ids of the memories its `SessionStart` listed in full, with
   their text. A key named only under "more available" was not shown and is not
   included. The ids are stored beside the session flags, at most 64, and only where
-  the autosave hooks are installed and autosave is on.
+  the autosave hooks are installed and autosave is on. Shortened summaries are
+  excluded. Upgrading clears eligibility from older hook receipts until the session
+  sees the full text in a new startup.
 - **What Core replaces.** Core replaces the claim only if all of these hold:
   - the key has exactly one claim;
   - that claim is `persist`, `agent_observation`, has no source path and is not

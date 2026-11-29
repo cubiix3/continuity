@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { contextRequestSchema } from '../contracts.js';
+import { contextRequestSchema, openHandoff } from '../contracts.js';
 import type { ContextBundle, ContextItem, ContextRequest, Project, Resource, StoragePort, TokenEstimator, SelectionAudit } from '../contracts.js';
 import { passages } from './passages.js';
 import { rankPassages } from './ranking.js';
@@ -21,25 +21,27 @@ export function contextBroker(storage: StoragePort, project: Project, request: C
   const guard = new NamespaceGuard(project);
   const candidates: ContextItem[] = ranked?.items ?? rankPassages(sources, passages(sources), storage.search(project.project_id, task, 100), [], task, 'lexical');
   const terms = task.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [];
-  const meaningful = memoryTokens(task).filter(t => t.length > 2 && !['the', 'and', 'for', 'with', 'this', 'that', 'from', 'are', 'was', 'into', 'how', 'can', 'should', 'project'].includes(t));
-  const memoryPriority = (m: ReturnType<StoragePort['memories']>[number]) => m.status === 'accepted' ? 0 : m.source_path ? 1 : 2;
-  const wanted = new Set(meaningful), memories: { item: ContextItem; tier: number; matched: number }[] = [];
-  for (const m of storage.memories(project.project_id).sort((a, b) => memoryPriority(a) - memoryPriority(b) || a.id.localeCompare(b.id))) {
+  const shortSymbols = new Set((task.match(/\b[A-Z]{2}\b/g) ?? []).map(token => token.toLowerCase()));
+  const meaningful = [...new Set(memoryTokens(task).filter(t => (t.length > 2 || shortSymbols.has(t)) && !['the', 'and', 'for', 'with', 'this', 'that', 'from', 'are', 'was', 'into', 'how', 'can', 'should', 'project'].includes(t)))];
+  const memories: { item: ContextItem; tier: number; matched: number; exact: boolean }[] = [];
+  for (const m of storage.memories(project.project_id)) {
     if (!['persist', 'accepted'].includes(m.status)) continue;
-    if (m.provenance.trust === 'agent_observation' && m.status !== 'accepted') {
+    const exact = m.key === task;
+    if (!exact && m.provenance.trust === 'agent_observation' && m.status !== 'accepted') {
       const words = new Set(memoryTokens(`${m.key} ${m.text}`));
       if (!meaningful.some(t => words.has(t))) continue;
-    } else if (!terms.some(t => m.text.toLowerCase().includes(t))) continue;
+    } else if (!exact && !terms.some(t => m.text.toLowerCase().includes(t))) continue;
     if (!sourceBackedCurrent(m, sources)) continue;
-    const item: ContextItem = { id: m.id, kind: memoryContextKind(m), content: m.text, provenance: m.provenance, reasons: ['same project', m.status === 'accepted' ? 'human-reviewed claim; current sources take precedence' : m.source_path ? 'source-backed memory; source version still current' : 'agent-learned observation; not source truth or project policy', 'task term match'] };
+    const item: ContextItem = { id: m.id, kind: memoryContextKind(m), content: m.text, provenance: m.provenance, reasons: ['same project', m.status === 'accepted' ? 'human-reviewed claim; current sources take precedence' : m.source_path ? 'source-backed memory; source version still current' : 'agent-learned observation; not source truth or project policy', exact ? 'exact memory key requested' : 'task term match'] };
     // Strength counts only the delivered text, never the key.
     const said = new Set(memoryTokens(m.text));
-    memories.push({ item, tier: memoryPriority(m), matched: [...wanted].filter(t => said.has(t)).length });
-    candidates.push(item);
+    memories.push({ item, tier: m.status === 'accepted' ? 0 : m.source_path ? 1 : 2, matched: meaningful.filter(t => said.has(t)).length, exact });
   }
-  const handoff = storage.handoffs(project.project_id).find(h => h.provenance.workspace_id === workspaceId);
+  memories.sort((a, b) => a.tier - b.tier || Number(b.exact) - Number(a.exact) || b.matched - a.matched || a.item.id.localeCompare(b.item.id));
+  for (const { item } of memories) candidates.push(item);
+  const handoff = openHandoff(storage.handoffs(project.project_id).filter(h => h.provenance.workspace_id === workspaceId));
   if (handoff && terms.some(t => [handoff.task.goal, ...handoff.remaining, ...handoff.decisions, handoff.recommended_next_action].join(' ').toLowerCase().includes(t))) {
-    candidates.push({ id: handoff.id, kind: 'handoff', content: JSON.stringify({ task: handoff.closure ? { ...handoff.task, status: handoff.closure.status } : handoff.task, remaining: handoff.remaining, decisions: handoff.decisions, recommended_next_action: handoff.recommended_next_action }), provenance: handoff.provenance, reasons: ['same project', 'latest structured handoff', 'task term match; agent report, not project policy'] });
+    candidates.push({ id: handoff.id, kind: 'handoff', content: JSON.stringify({ task: handoff.task, remaining: handoff.remaining, decisions: handoff.decisions, recommended_next_action: handoff.recommended_next_action }), provenance: handoff.provenance, reasons: ['same project', 'latest open handoff', 'task term match; agent report, not project policy'] });
   }
   const bundle: ContextBundle = { schema_version: 1, context_id: `ctx_${randomUUID()}`, project_id: project.project_id, role, items: [], budget: { requested: budget, used: 0, unit: 'utf8_bytes' } };
   if (workspaceId) bundle.workspace_id = workspaceId;
@@ -57,9 +59,10 @@ export function contextBroker(storage: StoragePort, project: Project, request: C
     bundle.budget.estimated_tokens = value;
   };
   const seen = new Set<string>(), duplicate = new Set<ContextItem>();
+  const exactMemories = new Set(memories.filter(m => m.exact).map(m => m.item));
   for (const item of candidates) {
     guard.assert(item.provenance.project_id);
-    if (seen.has(item.content)) duplicate.add(item); else seen.add(item.content);
+    if (seen.has(item.content) && !exactMemories.has(item)) duplicate.add(item); else seen.add(item.content);
   }
   const rank = new Map(candidates.map((item, i) => [item, i])), included = new Set<ContextItem>();
   bundle.budget.used = budget; // Reserve maximum digit width while measuring.
@@ -80,18 +83,18 @@ export function contextBroker(storage: StoragePort, project: Project, request: C
   // Current rules first (ranking puts them at the front, so this is the old prefix). Then, within a bounded share, strongly
   // matching memories in their usual order. Trust is kept: every related memory of higher trust is offered the share
   // first, and once one of them does not fit, no memory of lower trust may use it. Then every candidate in rank order,
-  // first fit, as before. Without a strong memory the result is unchanged.
+  // first fit. Without a strong memory, no memory is offered space ahead of sources.
   for (const item of candidates) if (item.kind === 'rule') add(item);
-  const strong = (m: { matched: number }) => m.matched > 0 && m.matched * 2 >= wanted.size;
+  const strong = (m: { matched: number; exact: boolean }) => m.exact || (m.matched > 0 && m.matched * 2 >= meaningful.length);
   // The share is tried for the least trusted tier with a strong match first. If no strong memory of that tier gets in,
   // the attempt is undone (so it changes nothing) and the next more-trusted tier with a strong match is tried.
   for (const lowest of [...new Set(memories.filter(strong).map(m => m.tier))].sort((a, b) => b - a)) {
     let share = Math.floor(budget * MEMORY_SHARE), blocked = Infinity;
     const shared: typeof memories = [];
     for (const m of memories) {
-      if (m.tier > lowest || !m.matched || (m.tier === lowest && !strong(m))) continue;
+      if (m.tier > lowest || (!m.matched && !m.exact) || (m.tier === lowest && !strong(m))) continue;
       if (m.tier > blocked) break;
-      m.item.reasons.push(strong(m) ? `strong task match: ${m.matched}/${wanted.size} terms; bounded memory share` : 'bounded memory share: higher trust than a strong match');
+      m.item.reasons.push(m.exact ? 'exact key match; bounded memory share' : strong(m) ? `strong task match: ${m.matched}/${meaningful.length} terms; bounded memory share` : 'bounded memory share: higher trust than a strong match');
       const added = add(m.item, share);
       if (added) { share -= added; shared.push(m); }
       else { m.item.reasons.pop(); if (!duplicate.has(m.item)) blocked = Math.min(blocked, m.tier); }

@@ -48,5 +48,7 @@ handoff itself is not changed, and reads return it with its `closure`.
 [Autosave](agent-lifecycle.md#handoff-closure) closes the handoff it offered when the
 agent reports that work finished.
 
-Handoffs are retrieved explicitly, rather than silently mixed into every context
-query. Re-check files and tests before relying on a previous agent's claims.
+Task context can include the same open handoff selected at session start if it
+matches the query and fits the budget. The `handoff latest` command reads the latest
+record, including closed work. Re-check files and tests before relying on a previous
+agent's claims.

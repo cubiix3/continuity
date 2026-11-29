@@ -60,6 +60,8 @@ reserved in the data model for an observed mismatch awaiting refresh. Current
 synchronous refresh replaces it directly, so no stale candidate is returned.
 
 Every search, context request, and memory proposal refreshes the project first.
+On a bounded scan limit, context can return project memory without source evidence
+and the workspace's open handoff. The bundle reports the unavailable sources.
 File SHA-256 is the version reference, including uncommitted changes. The optional
 [background runtime](background-runtime.md) also refreshes persisted snapshots
 through bounded directory watches and periodic reconciliation. Removed or replaced

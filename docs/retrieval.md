@@ -46,6 +46,9 @@ With no semantic configuration, the default is lexical. An enabled adapter defau
 to hybrid, with failure status recorded in the bundle. Returned search entries also
 carry retrieval status. No matching entries means an empty search result; use
 doctor for backend status. `--mode lexical` never contacts a semantic service.
+FTS5 selects matching documents in the bound project and workspace. Lexical ranks
+use term statistics from that scope so indexing another workspace or project cannot
+change their order.
 Both backends use a 0.5 similarity cutoff; score calibration differs by backend.
 Verbose explanations show up to 500 ranked candidate decisions, including duplicates
 and items excluded by the byte budget. This local audit is stored separately from
@@ -61,6 +64,9 @@ Source scanning retains its existing file/byte limits. A retrieval snapshot also
 has a 20,000-passage limit to bound pathological heading/declaration fragmentation.
 Overly fragmented sources require explicit exclusion; they are not silently
 reported as a complete semantic index.
+When a source scan exceeds its aggregate limits, context reports that sources are
+unavailable and can still return memories without source dependencies and relevant
+open handoff data. Source search and sync continue to report the limit error.
 If lexical candidates exceed the structural passage limit, the same chunker
 coalesces adjacent sections into line-aligned, 2,400-byte passages. It preserves
 candidate content, hashes and provenance, reports the coalescing in retrieval

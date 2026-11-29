@@ -92,6 +92,15 @@ not source truth or project policy. Memory records categorized as `rule` are del
 as memories; only actual source rules occupy the project-rule context kind. The stored
 category remains intact. No source retrieval/ranking policy is changed.
 
+Within each trust tier, memories covering more distinct meaningful task terms in
+their text rank first. Equal coverage is ordered by memory ID. This ranking applies
+both to the normal budget pass and to the memory share below.
+
+Pass a memory's exact key as the entire context task to request that record. It
+ranks first in its trust tier and qualifies for the memory share. It can appear
+alongside an identical source passage so its memory provenance is available.
+Uppercase two-letter terms such as `CI` also count in ordinary text matching.
+
 The byte budget admits items in that order, first fit, with one bounded exception.
 Once current rules are in, a memory whose text covers at least half of the
 meaningful task terms (the ratio that separates a strong from a weak match in source
@@ -102,9 +111,8 @@ ranking) may be admitted before lower-ranked source passages:
   while rules and sources keep at least 75%. A 10% share would not hold one memory
   at the default budget. The longest allowed memory (2,000 ASCII characters, about
   2.5 KB) fits the share from about 10 KB; multibyte text is larger.
-- Trust order is kept. The share goes through memories in their usual order (trust,
-  then id). Every memory of higher trust that shares a meaningful task term with the
-  task is offered the share before a strong lower-trust memory. If one of them does
+- Trust order is kept. Every higher-trust memory that shares a meaningful term with
+  the task is offered the share before a strong lower-trust memory. If one of them does
   not fit, no memory of lower trust uses the share. An agent observation therefore
   never takes the share while a related human-reviewed or source-backed memory
   misses out.
@@ -118,14 +126,15 @@ ranking) may be admitted before lower-ranked source passages:
   match "worktree"). A higher-trust memory without such a term never takes the
   share, and like any memory outside the share it is admitted after the sources only
   if the remaining budget fits it.
-- Strength counts the delivered text only, never the key.
+- For ordinary queries, strength counts terms in the delivered text. A task equal
+  to the full memory key is an explicit lookup.
 - A memory admitted through the share is still presented after the sources, with
   the reason `strong task match: n/m terms; bounded memory share` or
   `bounded memory share: higher trust than a strong match`. A memory that does not
   fit the share gets no such reason and competes for the remaining budget as before.
 - Rules are never displaced. Stale source-backed memories stay excluded, and
   quarantined conflicts are never candidates.
-- Without a strong match the bundle is unchanged.
+- A strong match is required to admit memory ahead of sources.
 
 The share does compete with current source passages for admission, not for rank or
 authority. When the budget fits the rules plus either the top-ranked source passage

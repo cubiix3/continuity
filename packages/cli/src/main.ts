@@ -292,15 +292,14 @@ for (const provider of ['claude', 'codex'] as const) {
       try { bundle = runtime().bootstrap(cwd); }
       catch (error) { if (error instanceof BootstrapUnavailableError) process.stdout.write(sessionStartUnavailable(provider, error.message)); return; }
       // The index names the detail tool only when this session really has it: this integration's MCP entry is installed and
-      // on for the project, and the server binds this directory (a nested unregistered checkout shows the parent's index,
-      // but its server has no tools).
+      // on for the project, and the server binds this directory.
       if (bundle) {
         let detail = false, client;
         try { client = runtime().session(cwd); detail = !!client && mcpUsable(target().mcp, cwd); } catch { detail = false; }
         process.stdout.write(sessionStartOutput(provider, bundle, new Date(), detail));
         // What this session was shown in full: the listed memories (a bare key in "more available" is not their text).
         // Only these may be replaced by an explicit correction in its saves. Recorded only where saves can happen.
-        if (client && start.session && autosaveEnabled(provider) && autosaveInstalled(target())) recordSeen(continuityHomePath(), provider, start.session, bundle.memories.map(m => m.id));
+        if (client && start.session && autosaveEnabled(provider) && autosaveInstalled(target())) recordSeen(continuityHomePath(), provider, start.session, bundle.memories.filter(m => !m.truncated).map(m => m.id));
       }
     } catch { /* Silent: Continuity must not disturb unrelated agent sessions. */ }
   });

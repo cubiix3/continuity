@@ -57,6 +57,7 @@ it('runs the real compiled CLI workflow across processes', async () => {
   expect(run('explain', context.context_id)).toMatchObject({ historical: true });
   const memory = run('memory', 'remember', 'Reconnect uses bounded retry attempts.', '--key', 'retry', '--source', 'AGENTS.md') as { id: string };
   expect(run('memory', 'show', memory.id)).toMatchObject({ status: 'persist' });
+  expect(run('context', 'retry')).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ id: memory.id, reasons: expect.arrayContaining(['exact memory key requested']) })]) });
   expect(run('memory', 'forget', memory.id)).toMatchObject({ status: 'forgotten' });
   const handoffPath = join(root, 'handoff.json'); writeFileSync(handoffPath, JSON.stringify(handoff));
   const created = run('handoff', 'create', '--file', handoffPath) as { id: string };
@@ -142,6 +143,9 @@ it('serves authenticated localhost HTTP and rejects browser and namespace inject
     expect((await fetch(`${base}/v1/context`, { method: 'POST', headers, body: JSON.stringify({ task: 'reconnect', project_id: 'forged' }) })).status).toBe(400);
     const context = await fetch(`${base}/v1/context`, { method: 'POST', headers, body: JSON.stringify({ task: 'reconnect' }) });
     expect(await context.json()).toMatchObject({ schema_version: 1, items: [{ kind: 'rule' }] });
+    const memory = host.project(path).propose({ key: 'transport.failure-policy', kind: 'decision', text: 'Reconnect uses bounded retry attempts.', source_path: 'AGENTS.md' });
+    const lookup = await fetch(`${base}/v1/context`, { method: 'POST', headers, body: JSON.stringify({ task: memory.key }) });
+    expect(await lookup.json()).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ id: memory.id, reasons: expect.arrayContaining(['exact memory key requested']) })]) });
     const created = await fetch(`${base}/v1/handoffs`, { method: 'POST', headers, body: JSON.stringify(handoff) });
     expect(created.status).toBe(201);
     expect(await (await fetch(`${base}/v1/handoffs/latest`, { headers })).json()).toMatchObject(handoff);

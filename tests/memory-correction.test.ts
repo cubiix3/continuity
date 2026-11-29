@@ -323,6 +323,21 @@ test('only memories listed in full count as shown, also with the detail tool ins
   expect(byId(listed[0]!).status).toBe('superseded');
 });
 
+test('a shortened startup memory and legacy seen files cannot grant correction', () => {
+  install('codex');
+  const client = host.project(a);
+  const short = client.propose({ ...stale, from: agent('earlier') });
+  const long = client.propose({ ...stale, key: 'cut.lesson', text: stale.text + ' The detail is kept across provider sessions.'.repeat(6), from: agent('earlier') });
+  const session = 'shortened-startup';
+  const { stdout: context } = run('codex', 'session-start', { session_id: session, cwd: a });
+  expect(context).toContain('For the full text of a shortened memory');
+  expect(host.bootstrap(a)!.memories.find(m => m.id === long.id)?.truncated).toBe(true);
+  expect([...readSeen(home, 'codex', session)]).toEqual([short.id]);
+  const legacyFile = join(home, 'hooks', 'autosave', `${createHash('sha256').update('codex\0legacy').digest('hex').slice(0, 40)}.seen.json`);
+  writeFileSync(legacyFile, JSON.stringify([long.id]));
+  expect(readSeen(home, 'codex', 'legacy').size).toBe(0);
+});
+
 test('nothing is recorded without installed autosave hooks or with autosave off', () => {
   const client = host.project(a);
   client.propose({ ...stale, from: agent('earlier') });
@@ -379,12 +394,12 @@ test('seen ids: only memory ids, at most 64, merged across starts, dropped after
   // A Codex session with the same id has its own file.
   expect(readSeen(home, 'codex', 'ids').size).toBe(0);
   recordSeen(home, 'claude', 'ids', Array.from({ length: 70 }, (_, n) => id(n + 2)));
-  const file = join(home, 'hooks', 'autosave', `${createHash('sha256').update('claude\0ids').digest('hex').slice(0, 40)}.seen.json`);
+  const file = join(home, 'hooks', 'autosave', `${createHash('sha256').update('claude\0ids').digest('hex').slice(0, 40)}.v2.seen.json`);
   expect(JSON.parse(readFileSync(file, 'utf8'))).toHaveLength(64);
   const kept = [...readSeen(home, 'claude', 'ids')];
   expect(kept).toHaveLength(64); expect(kept.at(-1)).toBe(id(71)); expect(kept).not.toContain(id(1));
   // A crafted file yields memory ids only.
-  const crafted = join(home, 'hooks', 'autosave', `${createHash('sha256').update('claude\0crafted').digest('hex').slice(0, 40)}.seen.json`);
+  const crafted = join(home, 'hooks', 'autosave', `${createHash('sha256').update('claude\0crafted').digest('hex').slice(0, 40)}.v2.seen.json`);
   writeFileSync(crafted, JSON.stringify(['*', 'mem_x', 42, id(7), '../../etc']));
   expect([...readSeen(home, 'claude', 'crafted')]).toEqual([id(7)]);
   recordSeen(home, 'claude', 'ids', [id(100)]);

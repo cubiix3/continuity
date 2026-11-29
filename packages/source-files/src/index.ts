@@ -4,6 +4,7 @@ import { extname, isAbsolute, join, relative, sep } from 'node:path';
 import ignore from 'ignore';
 import type { Ignore } from 'ignore';
 import type { Project, Resource, SourcePort } from '../../core/src/contracts.js';
+import { SourceLimitError } from '../../core/src/contracts.js';
 import { looksSensitive } from '../../core/src/security/sensitive.js';
 import { DENIED_NAME as deniedName } from '../../core/src/security/denied.js';
 
@@ -34,10 +35,6 @@ function includePrefixes(patterns: readonly string[]): string[] | undefined {
 
 interface IgnoreLayer { base: string; rules: Ignore }
 export interface SourceSelection { include?: readonly string[]; exclude?: readonly string[] }
-class SourceLimitError extends Error {
-  constructor(message: string, readonly files: number, readonly bytes: number, readonly oversized: number) { super(message); }
-}
-
 export class FileSources implements SourcePort {
   constructor(private readonly registeredRoots: () => readonly string[] = () => [], private readonly selection: SourceSelection | (() => readonly SourceSelection[]) = {}) {}
   scan(project: Project): Resource[] { return this.collect(project).resources; }

@@ -3,7 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { openContinuity } from '../packages/sdk/src/index.js';
+import { SqliteStorage } from '../packages/storage-sqlite/src/index.js';
 import type { ContextBundle, ContextItem, Memory, Project, StoragePort, TokenEstimator, Trust } from '../packages/core/src/contracts.js';
 import { contextBroker } from '../packages/core/src/context/broker.js';
 
@@ -54,7 +57,7 @@ async function context(budget: number, dir = path, task = TASK) {
   const outcome = (id: string) => audit.entries.find(e => e.id === id)?.outcome ?? 'not a candidate';
   return { bundle, audit, outcome };
 }
-/** Presentation order is unchanged: rules, then sources in rank order, then memories, then the handoff. */
+/** Presentation order: rules, ranked sources, ranked memories, then the handoff. */
 function expectRankOrder(bundle: ContextBundle, audit: { entries: { id: string }[] }) {
   const rank = new Map(audit.entries.map((e, i) => [e.id, i]));
   const positions = bundle.items.map(i => rank.get(i.id)!);
@@ -261,13 +264,13 @@ test('F. the smallest budget stays valid and never exceeds the request', async (
   expect(bundle.budget.used).toBeLessThanOrEqual(512);
 });
 
-test('G. with enough budget everything is included in the unchanged order', async () => {
+test('G. with enough budget memories are ordered by trust, then task coverage', async () => {
   const small = project('small', { 'AGENTS.md': '# Rules\n\n- Keep changes small.\n', 'docs/removal.md': '# Removal\n\nRemoving an old pnpm worktree on Windows needs long path support enabled in Git first.\n' });
   const lesson = client(small).propose(AGENT), memory = human(small), weak = client(small).propose(WEAK);
   const { bundle, audit } = await context(32000, small);
   expect(audit.entries.every(e => e.outcome === 'included')).toBe(true);
   expect(bundle.items.map(i => i.kind)).toEqual(['rule', 'source', 'decision', 'experience', 'experience']);
-  expect(bundle.items.slice(2).map(i => i.id)).toEqual([memory.id, ...[lesson.id, weak.id].sort()]);
+  expect(bundle.items.slice(2).map(i => i.id)).toEqual([memory.id, lesson.id, weak.id]);
 });
 
 test.each([6000, 20000])('H. without memories, or with only weak ones, the context is unchanged at %i bytes', async budget => {
@@ -306,7 +309,7 @@ test('strongly matching memories cannot claim more than their bounded share ahea
   expect(memories.reduce((sum, i) => sum + bytes(i) + 1, 0)).toBeLessThanOrEqual(Math.floor(budget * SHARE));
   expect(audit.entries.filter(e => lessons.some(l => l.id === e.id) && e.outcome === 'budget').length).toBeGreaterThan(0);
   expect(bundle.items.filter(i => i.kind === 'source').length, 'sources keep the rest of the budget').toBeGreaterThan(0);
-  // Memories keep their existing order (trust, then id); match strength does not reorder them.
+  // Equal trust and task coverage are resolved by ID.
   expect(memories.map(i => i.id)).toEqual([...lessons].map(l => l.id).sort().slice(0, memories.length));
 });
 
@@ -317,17 +320,34 @@ test('selection is deterministic', async () => {
   expect(second.bundle.budget.used).toBe(first.bundle.budget.used);
 });
 
-test('the real CLI context path includes the lesson', () => {
-  client().propose(AGENT);
+test('CLI and MCP context spend the memory share on the stronger match, even when its ID sorts last', async () => {
+  const { project_id } = client().status();
+  const provenance = { project_id, origin: `agent:${FROM.agent}`, captured_at: new Date().toISOString(), source_version: FROM.session, trust: 'agent_observation' } as const;
+  const storage = new SqliteStorage(join(home, 'continuity.db'));
+  try {
+    const base = { project_id, provenance, kind: AGENT.kind, from: FROM, status: 'persist', reason: 'fixture' } as const;
+    const detail = ' The registry stores its absolute path in the local manifest.'.repeat(5);
+    storage.saveMemory({ ...base, id: 'mem_a', key: 'windows.manifest', text: `On Windows the pnpm worktree uses a manifest.${detail}` });
+    storage.saveMemory({ ...base, id: 'mem_z', key: AGENT.key, text: AGENT.text + detail });
+  } finally { storage.close(); }
   host.close();
   const cli = resolve('dist/packages/cli/src/index.js');
   const run = spawnSync(process.execPath, ['--no-warnings', cli, '--home', home, '--project', path, '--json', 'context', TASK, '--budget', '6000'], { encoding: 'utf8', windowsHide: true });
   host = openContinuity(home);
   expect(run.status, run.stderr).toBe(0);
   const bundle = JSON.parse(run.stdout) as ContextBundle;
-  expect(bundle.items.some(i => i.content === AGENT.text)).toBe(true);
+  expect(bundle.items.filter(i => i.kind === 'experience').map(i => i.id)).toEqual(['mem_z']);
+  expect(bundle.items.find(i => i.id === 'mem_z')?.reasons).toContain('strong task match: 4/5 terms; bounded memory share');
   expect(bundle.budget.used).toBeLessThanOrEqual(6000);
-});
+  const transport = new StdioClientTransport({ command: process.execPath, args: ['--no-warnings', cli, '--home', home, 'integrate', 'codex', 'mcp'], cwd: path, stderr: 'pipe' });
+  const mcp = new Client({ name: 'memory-ranking-test', version: '1.0.0' });
+  try {
+    await mcp.connect(transport);
+    const response = await mcp.callTool({ name: 'continuity_context', arguments: { task: TASK, budget: 6000 } });
+    const payload = response.structuredContent as { result: ContextBundle } | undefined;
+    expect(payload?.result.items.filter(i => i.kind === 'experience').map(i => i.id)).toEqual(['mem_z']);
+  } finally { await mcp.close(); }
+}, 30_000);
 
 test('reference: without a strong memory, selection equals the previous single first-fit pass, with and without an estimator', () => {
   const project: Project = { project_id: 'prj_reference', name: 'Reference', identity_version: 1, root: 'reference' };

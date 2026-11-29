@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Find active memories by their exact key in CLI, MCP and HTTP context requests. Within a trust tier, ordinary tasks prefer memories with more matching terms, including short technical terms such as `CI`.
+- Task context uses the same open handoff as session start. If the source scan reaches its limit, it reports the degraded state and can still return relevant handoff data and memories without source dependencies.
+- Autosave corrections require a complete startup memory. Older session receipts expire for this purpose, and the startup index points to exact-key lookup for shortened summaries.
+- Lexical ranking uses project and workspace term statistics. Sync and retrieval read current source versions directly from SQLite, while inspection can still read the history.
 - Unbound MCP sessions complete tool discovery with an empty list instead of failing startup with `-32601`. Registered projects keep their project-bound tools.
 - Codex startup hints respect tool allow and deny lists. Malformed provider hook JSON reports a generic parse error without quoting configuration contents.
 - Readable review findings in CLI text, startup summaries, autosave prompts and Dashboard records: priority, title, compact file reference and explanation replace raw `::code-comment` attributes. Original records, source text and machine-readable record responses remain unchanged.

@@ -13,9 +13,10 @@
   <img alt="Node.js 24" src="https://img.shields.io/badge/node-24.13%2B-2d6a50">
 </p>
 
-Continuity is a local continuity layer. It keeps project identity, memory,
-provenance and structured handoffs stable while agents and sessions change.
-Git and your project files stay the source of truth.
+Continuity gives coding agents a shared, local record of what the project has
+learned and what work is still open. Start a fresh Claude Code or Codex session
+to pick up saved decisions, lessons and handoffs with their provenance. Git and
+your project files stay the source of truth.
 
 ![Continuity Dashboard showing project health, recent handoffs and memory state](docs/screenshots/dashboard.png)
 
@@ -97,7 +98,7 @@ package named `continuity`.
 npm install --global ./continuity-local-0.2.0.tgz
 ```
 
-**From source** (for contributors). Requires pnpm 10.30.1:
+**From source** (current `main`). Requires pnpm 10.30.1:
 
 ```sh
 git clone https://github.com/cubiix3/continuity.git
@@ -262,6 +263,18 @@ Claude Code and Codex have tested automatic project startup context, durable
 lessons and handoffs after explicit one-time integration setup. Source scope,
 the optional background runtime, Windows sign-in startup, Dashboard and Doctor
 are included. See the [changelog](CHANGELOG.md) and [release notes](docs/releases/v0.2.0.md).
+
+### On `main` for the next release
+
+- **Find a saved lesson by key.** Pass the exact key shown at startup to
+  `continuity context <key>` or as the `task` in `continuity_context`. For a normal
+  task, stronger text matches come first within each trust tier.
+- **Resume open work.** Task context uses the same open handoff as session start.
+  When a source scan reaches its limit, context can still return lessons without
+  source dependencies and the relevant open handoff.
+- **Keep retrieval scoped.** Lexical ranks use the current project and worktree's
+  own term statistics. Context reads current source versions while historical
+  versions remain available for inspection.
 
 Agent orchestration, cloud sync and a RIVET cutover remain out of scope.
 

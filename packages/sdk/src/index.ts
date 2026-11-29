@@ -124,7 +124,7 @@ export function openContinuity(home = process.env.CONTINUITY_HOME ?? join(homedi
     const { project, workspace } = inspectionScope(projectId, workspaceId);
     const root = workspace?.root ?? project.root;
     const resources = sourceFor(project, root).scan({ ...project, root });
-    const indexed = new Map(boundStore(workspaceId).resources(projectId).filter(r => r.state === 'fresh').map(r => [r.path, r]));
+    const indexed = new Map(boundStore(workspaceId).resources(projectId, 'fresh').map(r => [r.path, r]));
     for (const resource of resources) {
       if (resource.project_id !== projectId || resource.provenance.project_id !== projectId) throw new Error('Source boundary denied.');
       if (workspace) resource.provenance.workspace_id = workspace.workspace_id;

@@ -392,6 +392,27 @@ test('the provider server is bound by the session directory, never by tool input
   } finally { await codex.close(); }
 });
 
+test('provider context resolves an exact memory key and resumes the open handoff', async () => {
+  const project = host.project(a);
+  const from = { agent: 'Codex', session: 's' };
+  const source = 'Release receipts are stored outside the package directory.';
+  writeFileSync(join(a, 'README.md'), source);
+  const memory = project.propose({ key: 'distribution.artifact-path', kind: 'decision', text: source, source_path: 'README.md' });
+  const data = { from, completed: [], remaining: [], decisions: [], files_changed: [], risks: [], recommended_next_action: 'Check the release artifact' };
+  const open = project.createHandoff({ ...data, task: { goal: 'Release check still open', status: 'in_progress' } });
+  const closed = project.createHandoff({ ...data, task: { goal: 'Release check completed', status: 'in_progress' } });
+  project.closeHandoff({ from, id: closed.id });
+  const client = await mcpSession('codex', a);
+  try {
+    const context = async (task: string) => text(await client.callTool({ name: 'continuity_context', arguments: { task } }));
+    expect(await context(memory.key)).toContain(memory.id);
+    const result = await context('release check');
+    expect(result).toContain(open.id); expect(result).not.toContain(closed.id);
+    project.createHandoff({ ...data, task: { goal: 'Release check done', status: 'done' } });
+    expect(await context('release check')).not.toContain(open.id);
+  } finally { await client.close(); }
+});
+
 test('nested projects bind to themselves; unregistered directories and missing state get no tools', async () => {
   const nested = join(a, 'packages', 'inner'); mkdirSync(nested, { recursive: true }); host.init(nested, 'Inner');
   host.project(nested).propose({ key: 'inner.rule', kind: 'experience', text: 'INNER package keeps its own release notes.', from: { agent: 'Codex', session: 's' } });

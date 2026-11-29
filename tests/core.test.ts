@@ -37,6 +37,17 @@ it('preserves an explicit source path ahead of incidental symbol matches', async
   expect(result.budget.used).toBeLessThanOrEqual(2500);
 });
 
+it('keeps lexical ranks independent of other projects in the same database', async () => {
+  const a = project('local'), b = project('other');
+  writeFileSync(join(a.path, 'a.md'), 'azalea azalea');
+  writeFileSync(join(a.path, 'b.md'), 'begonia begonia');
+  const paths = async () => (await a.client.search('azalea begonia')).map(r => r.path);
+  expect(await paths()).toEqual(['a.md', 'b.md']);
+  for (let i = 0; i < 30; i++) writeFileSync(join(b.path, `noise-${i}.md`), 'azalea azalea');
+  await b.client.sync();
+  expect(await paths()).toEqual(['a.md', 'b.md']);
+});
+
 describe('vertical slice', () => {
   it('isolates two projects, transfers handoffs and invalidates changed sources', async () => {
     const a = project('a'); const b = project('b');

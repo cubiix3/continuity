@@ -44,6 +44,32 @@ test('agent relevance normalizes separators consistently for task, key and text,
   }
 });
 
+test('exact memory keys and short technical abbreviations match without weakening freshness', async () => {
+  const text = 'Release receipts are stored outside the package directory.';
+  writeFileSync(join(path, 'README.md'), text);
+  const note = client().propose({ key: 'distribution.artifact-path', kind: 'decision', text, source_path: 'README.md' });
+  const short = client().propose({ ...lesson, key: 'matrix.artifacts', text: 'CI records artifacts per matrix job.' });
+  const lookup = await client().context({ task: note.key });
+  expect(lookup.items.find(i => i.id === note.id)?.reasons).toContain('exact memory key requested');
+  expect((await client().context({ task: 'CI' })).items.map(i => i.id)).toContain(short.id);
+  unlinkSync(join(path, 'README.md'));
+  expect((await client().context({ task: note.key })).items.map(i => i.id)).not.toContain(note.id);
+});
+
+test('a source limit still allows local lessons while source-backed claims stay withheld', async () => {
+  const source = 'The reconnect protocol always uses bounded deadlines.';
+  writeFileSync(join(path, 'AGENTS.md'), source);
+  const c = client();
+  const backed = c.propose({ ...lesson, key: 'reconnect.source', text: source, source_path: 'AGENTS.md' });
+  const learned = c.propose(lesson);
+  for (let i = 0; i < 2000; i++) writeFileSync(join(path, `fixture-${i}.md`), 'Existing project document.');
+  const context = await c.context({ task: 'reconnect' });
+  expect(context.retrieval?.status).toContain('Sources unavailable; memory and handoff only.');
+  expect(context.items.map(i => i.id)).toEqual([learned.id]);
+  expect((await c.context({ task: backed.key })).items.map(i => i.id)).not.toContain(backed.id);
+  await expect(c.search('reconnect')).rejects.toThrow('Index limit exceeded');
+}, 30_000);
+
 test('quarantined source duplicates keep rows and revisions stable but changed evidence is reevaluated', () => {
   const other = 'Reconnect cancellation retains its provider retry budget.';
   writeFileSync(join(path, 'a.md'), lesson.text); writeFileSync(join(path, 'b.md'), other);

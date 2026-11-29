@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ContextRequest, Correction, Handoff, HandoffClosure, Memory, MemoryProposal, Project, SourcePort, StoragePort, TokenEstimator, SemanticRetrievalPort, SemanticScope, SemanticHealth, RetrievalMode, SemanticCandidate, Workspace } from './contracts.js';
-import { handoffActive, handoffCloseSchema, openHandoff, handoffInputSchema, contextRequestSchema, memoryCandidateSchema, observationSchema } from './contracts.js';
+import { handoffActive, handoffCloseSchema, openHandoff, handoffInputSchema, contextRequestSchema, memoryCandidateSchema, observationSchema, SourceLimitError } from './contracts.js';
 import { contextBroker } from './context/broker.js';
 import { learned, proposeMemory } from './memory/policy.js';
 import { NamespaceGuard } from './security/namespace.js';
@@ -38,7 +38,7 @@ export class ProjectClient {
     return state;
   }
   private scopedResources() {
-    const resources = this.storage.resources(this.project.project_id);
+    const resources = this.storage.resources(this.project.project_id, 'fresh');
     for (const r of resources) { this.guard.assert(r.project_id); this.guard.assert(r.provenance.project_id); }
     if (resources.some(r => r.provenance.workspace_id !== this.workspace?.workspace_id)) throw new Error('Workspace boundary denied.');
     return resources;
@@ -128,7 +128,13 @@ export class ProjectClient {
   }
   async context(request: ContextRequest) {
     const parsed = contextRequestSchema.parse(request);
-    const ranked = await this.retrieve(parsed.task, parsed.mode);
+    let ranked: Awaited<ReturnType<ProjectClient['retrieve']>>;
+    try { ranked = await this.retrieve(parsed.task, parsed.mode); }
+    catch (error) {
+      if (!(error instanceof SourceLimitError)) throw error;
+      this.assertBinding();
+      ranked = { sources: [], items: [], retrieval: { requested: parsed.mode ?? this.defaultMode, effective: 'lexical', status: `Sources unavailable; memory and handoff only. ${error.message}` } };
+    }
     return contextBroker(this.storage, this.project, request, ranked.sources, this.estimator, ranked, this.workspace?.workspace_id);
   }
   inspect(id: string) {
@@ -161,7 +167,7 @@ export class ProjectClient {
       try {
         memoryCandidateSchema.parse(input);
         const correction = applied < MAX_CORRECTIONS ? corrections[index] : undefined;
-        const result = this.storage.atomic(() => proposeMemory(this.storage, this.project, input, this.storage.resources(this.project.project_id), this.workspace?.workspace_id, correction));
+        const result = this.storage.atomic(() => proposeMemory(this.storage, this.project, input, this.scopedResources(), this.workspace?.workspace_id, correction));
         if (correction && result.outcome === 'superseded' && !result.source_path) applied++;
         return result;
       } catch (error) { return error instanceof Error ? error : new Error('Proposal failed.'); }

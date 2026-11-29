@@ -151,14 +151,16 @@ session can fetch detail without any setup or command:
 
 The hook names the tool only when the session really has it: the provider's
 configuration contains this integration's current entry (`installed`), the server is
-not turned off for the project, and it binds this directory (a nested unregistered
-checkout shows its parent's index, but no tool).
+enabled for the project, and it binds this directory. An unregistered nested checkout
+receives an empty tool list and no startup index.
 Earlier releases ended every index with "Fetch details with Continuity
 context/search/handoff tools or the continuity CLI" whether or not any tool existed. In
 hook-only sessions, agents spent their first calls searching their tool lists and running
 `continuity --help`. The key list is an index, not the memories: at most ten keys, in the
 same trust and recency order, withheld if sensitive, and only as many as fit the byte
 budget.
+Pass the exact key as the `task` to `continuity_context` to read the memory body.
+The startup index also mentions this when it shows a shortened memory.
 
 Closed and finished handoffs are history. The index says `No open handoff.` when
 nothing is open, and `older_handoffs` counts only older *open* work.

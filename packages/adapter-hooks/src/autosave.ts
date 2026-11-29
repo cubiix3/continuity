@@ -201,7 +201,8 @@ export function writeSessionState(home: string, provider: HookProviderName, sess
  */
 const MAX_SEEN = 64;
 const MEMORY_ID = /^mem_[0-9a-f-]{36}$/;
-const seenFile = (home: string, provider: HookProviderName, session: string) => stateFile(home, provider, session).replace(/\.json$/, '.seen.json');
+// Earlier files can grant correction of a summary that was clipped.
+const seenFile = (home: string, provider: HookProviderName, session: string) => stateFile(home, provider, session).replace(/\.json$/, '.v2.seen.json');
 export function readSeen(home: string, provider: HookProviderName, session: string): Set<string> {
   try {
     const value = JSON.parse(readFileSync(seenFile(home, provider, session), 'utf8')) as unknown;

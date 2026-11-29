@@ -17,9 +17,12 @@ Unresolved current-source disagreements and human-reviewed conflicts do not use
 latest-wins. A lower-trust observation cannot deactivate a stronger active claim.
 
 Context keeps current source ranking intact, then orders relevant human-reviewed,
-source-backed and agent-learned memories. Agent lessons require meaningful token
-overlap; they are explicitly observations, including when their kind is `rule`.
+source-backed and agent-learned memories. Within each tier, more distinct task terms
+matched by the memory text rank first. ID breaks ties. Agent lessons require meaningful
+token overlap and are explicitly observations, including when their kind is `rule`.
 All source-backed memories retain source-hash freshness checks.
+An exact memory key used as the entire task takes priority within its tier and
+qualifies for the same bounded share.
 
 Admission to the byte budget follows the same order. There is one bounded exception:
 after current rules, a memory whose text covers at least half of the meaningful task
@@ -31,7 +34,8 @@ Without this, a crowded source context dropped every memory, however relevant.
   tried for the least trusted tier with a strong match first. If none of that tier
   gets in, the attempt is undone and the next more-trusted tier is tried, so a
   strong memory that is not admitted leaves the bundle as it would be without it.
-- Presentation order is unchanged, and without such a memory the bundle is identical.
+- Memories are presented after sources. A strong match is required to admit memory
+  ahead of sources.
 - The share competes with source passages for admission only, not for rank or
   authority. In a budget that fits the rules and just one of the top-ranked passage
   and a strong memory, the memory is admitted if it fits the share.

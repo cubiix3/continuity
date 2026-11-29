@@ -161,8 +161,8 @@ export class SqliteStorage implements StoragePort {
       return stored;
     });
   }
-  resources(projectId: string): Resource[] {
-    return this.db.prepare('SELECT data FROM resources WHERE project_id = ? AND workspace_id = ? ORDER BY path, id').all(projectId, this.workspaceId).map(r => {
+  resources(projectId: string, state?: 'fresh'): Resource[] {
+    return this.db.prepare(`SELECT data FROM resources WHERE project_id = ? AND workspace_id = ?${state === 'fresh' ? " AND state = 'fresh'" : ''} ORDER BY path, id`).all(projectId, this.workspaceId).map(r => {
       const resource = scoped<Resource>(r, projectId);
       if ((resource.provenance.workspace_id ?? '') !== this.workspaceId) throw new Error('Corrupted resource workspace.');
       return resource;
@@ -171,10 +171,10 @@ export class SqliteStorage implements StoragePort {
   replaceResources(projectId: string, incoming: Resource[], state: SyncState): void {
     if (incoming.some(r => r.project_id !== projectId || r.provenance.project_id !== projectId || (r.provenance.workspace_id ?? '') !== this.workspaceId)) throw new Error('Resource scope mismatch.');
     this.transaction(() => {
-      const current = this.resources(projectId);
-      const freshByPath = new Map(current.filter(r => r.state === 'fresh').map(r => [r.path, r]));
+      const current = this.resources(projectId, 'fresh');
+      const freshByPath = new Map(current.map(r => [r.path, r]));
       const byPath = new Map(incoming.map(r => [r.path, r]));
-      for (const old of current.filter(r => r.state === 'fresh')) {
+      for (const old of current) {
         const next = byPath.get(old.path);
         if (next?.hash === old.hash) continue;
         const updated = { ...old, state: next ? 'superseded' : 'missing', content: '' };
@@ -197,9 +197,36 @@ export class SqliteStorage implements StoragePort {
     const tokens = query.match(/[\p{L}\p{N}_]+/gu)?.slice(0, 40) ?? [];
     if (!tokens.length) return [];
     const match = tokens.map(t => `"${t}"`).join(' OR ');
-    return this.db.prepare(`SELECT r.data FROM resource_fts f JOIN resources r ON r.id = f.id
-      WHERE resource_fts MATCH ? AND f.project_id = ? AND r.project_id = ? AND r.state = 'fresh' AND r.workspace_id = ?
-      ORDER BY bm25(resource_fts), r.path, r.id LIMIT ?`).all(match, projectId, projectId, this.workspaceId, Math.max(1, Math.min(limit, 100))).map(r => scoped<Resource>(r, projectId));
+    const rows = this.db.prepare(`SELECT r.data, (SELECT count(*) FROM resources
+      WHERE project_id = ? AND workspace_id = ? AND state = 'fresh') AS total
+      FROM resource_fts f JOIN resources r ON r.id = f.id
+      WHERE resource_fts MATCH ? AND f.project_id = ? AND r.project_id = ? AND r.state = 'fresh' AND r.workspace_id = ?`)
+      .all(projectId, this.workspaceId, match, projectId, projectId, this.workspaceId);
+    if (!rows.length) return [];
+
+    // FTS5's bm25 uses term statistics from the whole index, including unrelated projects.
+    const words = (value: string) => value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').match(/[\p{L}\p{N}]+/gu) ?? [];
+    const frequency = new Map(words(tokens.join(' ')).map(word => [word, 0]));
+    const candidates = rows.map(row => {
+      const resource = scoped<Resource>(row, projectId);
+      const terms = words(resource.content), counts = new Map<string, number>();
+      for (const term of terms) if (frequency.has(term)) counts.set(term, (counts.get(term) ?? 0) + 1);
+      for (const token of counts.keys()) frequency.set(token, frequency.get(token)! + 1);
+      return { resource, counts, length: terms.length };
+    });
+    const average = candidates.reduce((sum, item) => sum + item.length, 0) / candidates.length || 1;
+    const total = Number(rows[0]!.total);
+    const ranked = candidates.map(({ resource, counts, length }) => {
+      let score = 0;
+      for (const [word, count] of counts) {
+        const containing = frequency.get(word)!;
+        const weight = Math.max(1e-6, Math.log((total - containing + 0.5) / (containing + 0.5)));
+        score += weight * (2.2 * count) / (count + 1.2 * (0.25 + 0.75 * length / average));
+      }
+      return { resource, score };
+    });
+    ranked.sort((a, b) => b.score - a.score || a.resource.path.localeCompare(b.resource.path) || a.resource.id.localeCompare(b.resource.id));
+    return ranked.slice(0, Math.max(1, Math.min(limit, 100))).map(item => item.resource);
   }
   memories(projectId: string): Memory[] { return this.db.prepare('SELECT data FROM memories WHERE project_id = ? ORDER BY id').all(projectId).map(r => scoped<Memory>(r, projectId)); }
   saveMemory(memory: Memory): void {

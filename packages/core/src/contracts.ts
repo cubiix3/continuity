@@ -132,7 +132,7 @@ export interface StoragePort {
   registerWorkspace(workspace: Workspace): Workspace;
   register(project: Project): Project;
   rebind(projectId: string, oldRoot: string, newRoot: string): Project;
-  resources(projectId: string): Resource[];
+  resources(projectId: string, state?: 'fresh'): Resource[];
   replaceResources(projectId: string, resources: Resource[], state: SyncState): void;
   search(projectId: string, query: string, limit: number): Resource[];
   memories(projectId: string): Memory[];
@@ -159,6 +159,10 @@ export interface InspectionStoragePort extends Pick<StoragePort, 'projects' | 'w
   browse(projectId: string, workspaceId: string, kind: InspectionKind, limit: number, after: number, id?: string, status?: string, sourceFilter?: string): InspectionPage;
   /** `workspaces` is the project total: the primary checkout plus registered workspaces. */
   inspectionStats(projectId: string, workspaceId: string): { sources: number; memories: number; pending: number; active: number; conflicts: number; handoffs: number; contexts: number; workspaces: number };
+}
+
+export class SourceLimitError extends Error {
+  constructor(message: string, readonly files: number, readonly bytes: number, readonly oversized: number) { super(message); }
 }
 
 export interface SourcePort {
